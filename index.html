@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Livraison Fusion</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#eef2f8;color:#1b2430}
+header{background:#1a56a6;color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:18px}header small{display:block;font-size:12px;opacity:.9}
+header button{background:transparent;border:1px solid #fff8;color:#fff;border-radius:8px;padding:6px 10px;font-size:18px}
+#tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:6px;background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid #d8dee9}
+#tabs button{border:0;border-radius:8px;padding:9px 2px;font-size:12px;font-weight:600;border-bottom:6px solid var(--c);background:#f3f5f9;color:#1b2430}
+#tabs button.on{background:var(--c);color:#fff}
+#tabs i{font-style:normal;background:#c62828;color:#fff;border-radius:9px;padding:0 6px;margin-left:3px;font-size:11px}
+main{padding:8px 10px 60px;max-width:640px;margin:auto}
+.card{background:#fff;border:1px solid #d8dee9;border-radius:12px;padding:12px;margin:8px 0}
+.card.done{opacity:.6}
+.top{display:flex;justify-content:space-between;gap:8px}
+.sub{font-size:13px;color:#5a6a80}
+.lbl{font-size:12px;color:#5a6a80;margin-top:10px;border-top:1px solid #e3e7ee;padding-top:8px}
+.adr{font-size:18px;font-weight:600}
+.cond{background:#fff0c9;color:#5c4300;border-radius:8px;padding:8px 10px;margin-top:10px;white-space:pre-wrap}
+.big{display:block;width:100%;border:0;border-radius:10px;padding:14px;font-size:16px;margin:7px 0;font-weight:600;text-align:center;text-decoration:none;background:#e9edf4;color:#1b2430}
+.g{background:#dff3e1;color:#1d6b2d}.a{background:#fff0c9;color:#7a5600}.r{background:#fde0de;color:#a32d2d}.b{background:#dbe8fb;color:#124a8e}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:7px}.two .big{margin:0}
+.mini{border:1px solid #c4cfdf;background:#fff;border-radius:8px;padding:8px 12px;font-size:15px;margin:6px 6px 0 0}
+.pill{font-size:12px;padding:2px 9px;border-radius:10px;white-space:nowrap;background:#e5e8ee;align-self:flex-start}
+label{display:block;font-size:13px;color:#445;margin-top:8px}
+input,textarea{width:100%;font:inherit;padding:10px;border:1px solid #c4cfdf;border-radius:8px;margin-top:2px;background:#fff;color:#1b2430}
+textarea{min-height:70px}input[type=checkbox]{width:auto;margin-right:8px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end}
+.sheet>div{background:#fff;width:100%;max-height:94vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px}
+.sheet h3{margin:0 0 6px}
+canvas{width:100%;height:170px;border:1px dashed #889;border-radius:8px;touch-action:none;background:#fff;margin-top:4px}
+.ph{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.ph img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid #ccd}
+.err{color:#a32d2d;font-size:14px;margin-top:6px}
+.empty{text-align:center;color:#778;padding:30px 10px}
+</style></head><body>
+<header><div><b>Livraison Fusion</b><small id="hd"></small></div><button id="set" aria-label="Paramètres">⚙</button></header>
+<nav id="tabs"></nav>
+<main id="main"></main>
+<input id="file" type="file" accept="image/*" style="display:none">
+<script>
+'use strict';
+const VERSION='261226-02';
+const KEY='livfusion';
+let ST={liv:[],suivi:[],env:[],cfg:{nom:'',exp:'A.plourde@pffusion.com',moi:'c.gosselin@pffusion.com',url:'',secret:''}};
+try{const o=JSON.parse(localStorage.getItem(KEY)||'{}');ST=Object.assign(ST,o,{cfg:Object.assign(ST.cfg,o.cfg||{})})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(ST))}catch(e){alert('Mémoire du téléphone pleine : vide les livraisons terminées (⚙).')}};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const heure=t=>t?pad(new Date(t).getHours())+':'+pad(new Date(t).getMinutes()):'';
+const duree=l=>l.arr&&l.dep?Math.max(0,Math.round((l.dep-l.arr)/60000))+' min':'';
+
+/* ---------- photos (IndexedDB, mémoire en secours) ---------- */
+const MEM={};
+const idb=()=>new Promise((ok,ko)=>{const r=indexedDB.open('livfusion',1);r.onupgradeneeded=()=>r.result.createObjectStore('p');r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+async function put(k,v){MEM[k]=v;try{const d=await idb();await new Promise((ok,ko)=>{const t=d.transaction('p','readwrite');t.objectStore('p').put(v,k);t.oncomplete=ok;t.onerror=ko})}catch(e){}}
+async function get(k){try{const d=await idb();const v=await new Promise((ok,ko)=>{const q=d.transaction('p').objectStore('p').get(k);q.onsuccess=()=>ok(q.result);q.onerror=ko});return v||MEM[k]}catch(e){return MEM[k]}}
+async function del(k){delete MEM[k];try{const d=await idb();d.transaction('p','readwrite').objectStore('p').delete(k)}catch(e){}}
+const image=blob=>new Promise((ok,ko)=>{const im=new Image(),u=URL.createObjectURL(blob);im.onload=()=>{URL.revokeObjectURL(u);ok(im)};im.onerror=()=>ko(new Error('Image illisible'));im.src=u});
+async function reduire(file,max,q){const im=await image(file),r=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');
+  c.width=Math.round(im.width*r);c.height=Math.round(im.height*r);c.getContext('2d').drawImage(im,0,0,c.width,c.height);return new Promise(ok=>c.toBlob(ok,'image/jpeg',q))}
+
+/* ---------- lecture de l'entête ---------- */
+const OCR_SRC='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+let OCR_OPT={};
+function charger(src){return new Promise((ok,ko)=>{if(window.Tesseract)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>{s.remove();ko(new Error('Pas de réseau pour lire la photo'))};document.head.append(s)})}
+async function preparer(file,w,filtre){const im=await image(file),r=w/im.width,c=document.createElement('canvas');
+  c.width=w;c.height=Math.round(Math.min(im.height*r,w));const x=c.getContext('2d');x.filter=filtre;x.drawImage(im,0,0,w,im.height*r);return c}
+/* le flou léger enlève la trame des photos d'écran */
+const PASSES=[[2000,'grayscale(1) blur(1.2px) contrast(1.4)','3'],[1600,'grayscale(1) blur(1.2px) contrast(1.4)','4'],[1200,'none','11']];
+const codePostal=s=>s.replace(/\b([A-Za-z])\s?([0-9OoIlJeB])\s?([A-Za-z0-9])[ -]{0,2}([0-9OoIlJeBS])\s?([A-Za-z0-9])\s?([0-9OoIlJeBS])\b/g,(m,a,b,c,d,e,f)=>{
+  const n=v=>v.replace(/[Oo]/,'0').replace(/[IlJ]/,'1').replace(/[eB]/,'8').replace('S','5'),l=v=>v.replace('0','O').replace('1','J').replace('8','B');
+  return (a+n(b)+l(c)+' '+n(d)+l(e)+n(f)).toUpperCase()});
+const CP=/[A-Z]\d[A-Z] \d[A-Z]\d/;
+/* garde le meilleur de chaque champ entre les lectures */
+function fusionner(L){
+  const R={};for(const k of Object.keys(L[0])){const v=L.map(x=>x[k]).filter(Boolean);
+    const vote=t=>t.slice().sort((a,b)=>t.filter(y=>y===b).length-t.filter(y=>y===a).length)[0]||'';
+    if(k==='adresse'||k==='livraison'){const c=v.filter(a=>CP.test(a));const T=c.length?c:v;R[k]=T.slice().sort((a,b)=>(b.split(', ').length===3)-(a.split(', ').length===3))[0]||''}
+    else R[k]=vote(v)}
+  const cp=a=>(a.match(CP)||[''])[0],no=a=>(a.match(/^\d+/)||[''])[0];
+  if(R.livraison&&cp(R.livraison)&&cp(R.livraison)===cp(R.adresse)&&no(R.livraison)===no(R.adresse)){R.livraison='';R.nomLiv=''}
+  return R}
+const net=s=>s.replace(/[|]+/g,' ').replace(/\s{2,}/g,' ').trim();
+/* lignes = [{y,mots:[{t,x0,x1}]}] */
+function analyser(lignes){
+  const R={commande:'',date:'',noClient:'',client:'',adresse:'',tel:'',nomLiv:'',livraison:'',comment:''};
+  const txt=l=>net(l.mots.map(m=>m.t).join(' '));
+  const tout=lignes.map(txt).join('\n');
+  let m=tout.match(/Commande\s*#?\s*:?\s*(\d{6})\b/i);if(m)R.commande=m[1];
+  m=tout.match(/\b(20\d\d-\d\d-\d\d)\b/);if(m)R.date=m[1];
+  const ic=lignes.findIndex(l=>/^\W*Client\b/i.test(txt(l)));
+  if(ic<0)return R;
+  m=txt(lignes[ic]).match(/(\d{6,10})/);if(m)R.noClient=m[1];
+  let fin=lignes.findIndex((l,i)=>i>ic&&/^\W*(Commentaire|#\s*Item)/i.test(txt(l)));if(fin<0)fin=Math.min(lignes.length,ic+9);
+  let col=0;for(const l of lignes.slice(ic,fin)){const e=l.mots.find(w=>/^Exp[ée]dier/i.test(w.t));if(e){col=e.x0;break}}
+  const g=[],d=[];
+  for(const l of lignes.slice(ic+1,fin)){
+    const G=net(l.mots.filter(w=>!col||w.x0<col-60).map(w=>w.t).join(' ')),D=col?net(l.mots.filter(w=>w.x0>=col-60).map(w=>w.t).join(' ')):'';
+    if(G&&G.length>2)g.push(G);if(D&&D.length>2&&!/^Exp[ée]dier/i.test(D))d.push(D)}
+  const tel=g.map(s=>s.match(/\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}/)).find(Boolean);
+  if(tel){const n=tel[0].replace(/\D/g,'');R.tel=n.slice(0,3)+'-'+n.slice(3,6)+'-'+n.slice(6)}
+  const gg=g.filter(s=>!(tel&&s.includes(tel[0])));
+  R.client=(gg[0]||'').replace(/\s+\)/g,')');R.adresse=codePostal(gg.slice(1,4).join(', '));
+  const sansNom=/^\d/.test(d[0]||'');R.nomLiv=sansNom?'':d[0]||'';R.livraison=codePostal(d.slice(sansNom?0:1,sansNom?3:4).join(', '));
+  const cm=lignes[fin]&&txt(lignes[fin]).match(/Commentaire\s*:?\s*(.*)/i);if(cm)R.comment=cm[1];
+  return R;
+}
+async function lirePhoto(file,msg){
+  await charger(OCR_SRC);
+  const w=await Tesseract.createWorker('fra',1,Object.assign({},OCR_OPT));
+  try{const res=[];let n=0;
+    for(const [larg,filtre,psm] of PASSES){
+      msg('Lecture… '+(++n)+' de '+PASSES.length);
+      await w.setParameters({tessedit_pageseg_mode:psm});
+      const {data}=await w.recognize(await preparer(file,larg,filtre));
+      /* regroupe les mots par rangée : les deux colonnes restent sur la même ligne */
+      const k=2000/larg;
+      const mots=data.words.filter(x=>x.confidence>25).map(x=>({t:x.text,x0:x.bbox.x0*k,x1:x.bbox.x1*k,y:(x.bbox.y0+x.bbox.y1)/2*k,h:(x.bbox.y1-x.bbox.y0)*k})).sort((a,b)=>a.y-b.y);
+      const L=[];for(const m of mots){const l=L[L.length-1];if(l&&Math.abs(m.y-l.y)<Math.max(14,m.h*.6)){l.mots.push(m)}else L.push({y:m.y,mots:[m]})}
+      L.forEach(l=>l.mots.sort((a,b)=>a.x0-b.x0));
+      res.push(analyser(L));
+    }
+    const R=fusionner(res);
+    return R;
+  }finally{w.terminate()}
+}
+
+/* ---------- interface ---------- */
+let tab='avant',choisi=null;
+const TABS=[['avant','Avant de partir','#185FA5'],['route','En route','#534AB7'],['livr','Livraison','#0F6E56'],['suivi','Suivis','#993C1D']];
+const SITU=[['Bris ou dommage','r'],['Manquant ou B/O','a'],['Erreur (dimension, couleur, sens)','a'],['Refus ou livraison partielle','a'],['Client absent',''],['Adresse ou accès difficile',''],['Laissé sans signature',''],['Note ou rappel','']];
+const actives=()=>ST.liv.filter(l=>!l.dep);
+const courante=()=>ST.liv.find(l=>l.id===choisi&&!l.dep)||actives().find(l=>l.arr)||actives()[0];
+const adrLiv=l=>l.livraison||l.adresse;
+function sheet(html){const s=document.createElement('div');s.className='sheet';s.innerHTML='<div role="dialog">'+html+'</div>';document.body.append(s);return s}
+const q=(s,k)=>s.querySelector(k);
+function draw(){
+  const nb=ST.suivi.filter(x=>!x.fait).length+ST.env.length;
+  $('#tabs').innerHTML=TABS.map(t=>'<button data-t="'+t[0]+'" class="'+(tab===t[0]?'on':'')+'" style="--c:'+t[2]+'">'+t[1]+(t[0]==='avant'&&actives().length?'<i>'+actives().length+'</i>':'')+(t[0]==='suivi'&&nb?'<i>'+nb+'</i>':'')+'</button>').join('');
+  $('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;draw()});
+  $('#hd').textContent=(ST.cfg.nom?ST.cfg.nom+' · ':'')+today()+' · v'+VERSION;
+  const m=$('#main');
+  m.innerHTML={avant:vAvant,route:vRoute,livr:vLivr,suivi:vSuivi}[tab]();
+  m.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>act(b.dataset.a,b.dataset.id));
+}
+/* le lendemain : les livraisons terminées ET transmises s'effacent */
+const jour=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+function nouveauJour(){
+  let change=false;
+  ST.liv=ST.liv.filter(l=>{
+    if(!l.dep||jour(l.dep)>=today()||!l.transmis||ST.env.some(e=>e.liv===l.id))return true;
+    change=true;
+    if(!l.sign&&ST.suivi.some(x=>x.liv===l.id&&x.type==='Client absent')&&!ST.suivi.some(x=>x.liv===l.id&&x.type==='Laissé sans signature')){
+      delete l.arr;delete l.dep;delete l.gps;delete l.transmis;return true} /* pas livrée : on la garde */
+    l.photos.map(p=>p.id).concat(l.sig||[]).forEach(del);
+    ST.suivi=ST.suivi.filter(x=>x.liv!==l.id||!x.fait);
+    return false});
+  if(change)save();
+  return change;
+}
+function vAvant(){
+  let h='<button class="big b" data-a="photo">📷 Photo d’une entête</button><button class="big" data-a="manuel">✏️ Saisie à la main</button>';
+  const A=actives();
+  ST.liv.forEach(l=>{const i=A.indexOf(l);h+='<div class="card'+(l.dep?' done':'')+'"><div class="top"><b>'+(l.dep?'✔ ':(i+1)+'. ')+esc(l.client||'(sans nom)')+'</b><span class="sub">'+esc(l.commande)+'</span></div><div>📍 '+esc(adrLiv(l))+'</div><div class="sub">'+(l.tel?'📞 '+esc(l.tel):'⚠ Téléphone à entrer')+(l.comment?' · '+esc(l.comment):'')+'</div>'+
+    (l.dep?'<div class="sub">Arrivé '+heure(l.arr)+' · Départ '+heure(l.dep)+' · '+duree(l)+'</div>'+(l.transmis?'<div class="sub">✔ Transmise à l’Expédition</div>':'<div class="err">⚠ Pas encore transmise</div>')+'<button class="mini" data-a="envoyer" data-id="'+l.id+'">✉ Envoyer à l’Expédition</button>':
+    '<button class="mini" data-a="up" data-id="'+l.id+'" aria-label="Monter">▲</button><button class="mini" data-a="down" data-id="'+l.id+'" aria-label="Descendre">▼</button><button class="mini" data-a="edit" data-id="'+l.id+'">Modifier</button><button class="mini" data-a="suppr" data-id="'+l.id+'">Retirer</button>')+'</div>'});
+  if(!ST.liv.length)h+='<div class="empty">Aucune livraison. Prends une photo de chaque entête.</div>';
+  return h;
+}
+function entete(l){return '<div class="top"><b>Commande '+esc(l.commande||'—')+'</b><span class="sub">'+esc(l.date)+'</span></div><div style="font-size:17px;font-weight:600;margin-top:6px">'+esc(l.client)+'</div><div class="sub">Client '+esc(l.noClient||'—')+'<br>'+esc(l.adresse)+(l.tel?'<br>'+esc(l.tel):'')+'</div><div class="lbl">Expédier à</div>'+(l.nomLiv&&l.nomLiv!==l.client?'<div>'+esc(l.nomLiv)+'</div>':'')+'<div class="adr">'+esc(adrLiv(l))+'</div><div class="cond"><b>Conditions / commentaire</b><br>'+esc(l.comment||'Aucun commentaire sur ce bon')+'</div>'}
+function vRoute(){
+  const l=courante();if(!l)return '<div class="empty">Aucune livraison à faire.</div>';
+  const A=actives(),gps=l.gps?'<div class="sub">📌 <a target="_blank" rel="noopener" href="https://www.google.com/maps?q='+l.gps.lat+','+l.gps.lng+'">Position notée</a></div>':(l.arr?'<div class="sub">Position GPS non disponible</div>':'');
+  let h='<div class="card">'+entete(l)+(l.arr?'<div class="sub">Arrivé à '+heure(l.arr)+'</div>'+gps:'')+
+    '<a class="big b" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(adrLiv(l))+'">🗺 Maps</a>'+
+    (l.tel?'<a class="big b" href="tel:'+esc(l.tel)+'">📞 Appeler '+esc(l.tel)+'</a><button class="big" data-a="aviser" data-id="'+l.id+'">💬 Aviser : j’arrive vers…</button>':'<button class="big a" data-a="edit" data-id="'+l.id+'">Ajouter le téléphone</button>')+
+    (l.arr?'<button class="big g" data-a="versliv">Aller à la livraison</button>':'<button class="big b" data-a="arrive" data-id="'+l.id+'">Arrivé</button>')+'</div>';
+  const autres=A.filter(x=>x!==l);
+  if(autres.length)h+='<div class="sub">Ensuite</div>'+autres.map(x=>'<button class="big" style="text-align:left" data-a="choisir" data-id="'+x.id+'">'+(A.indexOf(x)+1)+'. '+esc(x.client)+'<br><span class="sub">'+esc(adrLiv(x))+'</span></button>').join('');
+  return h;
+}
+function vLivr(){
+  const l=courante();if(!l)return '<div class="empty">Aucune livraison à faire.</div>';
+  const S=ST.suivi.filter(x=>x.liv===l.id);
+  return '<div class="card"><b>'+esc(l.client)+'</b><div class="sub">'+esc(l.commande)+' · '+esc(adrLiv(l))+'</div><div class="sub">'+(l.arr?'Arrivé '+heure(l.arr):'⚠ « Arrivé » pas encore touché')+(l.sign?' · Signé par '+esc(l.sign):'')+'</div>'+S.map(x=>'<div class="sub">• '+esc(x.type)+(x.note?' : '+esc(x.note):'')+'</div>').join('')+'</div>'+
+    (l.arr?'':'<button class="big b" data-a="arrive" data-id="'+l.id+'">Arrivé</button>')+
+    '<button class="big g" data-a="livre" data-id="'+l.id+'">✍️ '+(l.sign?'Refaire la signature':'Livré : photo, signature, nom')+'</button>'+
+    '<div class="two">'+SITU.map((s,i)=>'<button class="big '+s[1]+'" data-a="situ'+i+'" data-id="'+l.id+'">'+s[0]+'</button>').join('')+'</div>'+
+    '<button class="big b" data-a="photos" data-id="'+l.id+'">📷 Photos ('+l.photos.length+')</button>'+
+    '<button class="big" style="background:#0F6E56;color:#fff" data-a="depart" data-id="'+l.id+'">Départ</button>';
+}
+function vSuivi(){
+  let h='';
+  if(ST.env.length)h+='<div class="card"><b>Envois en attente</b>'+ST.env.map(e=>'<div style="margin-top:8px">'+esc(e.sujet)+'<div class="sub">À '+esc(e.to)+(e.erreur?' · '+esc(e.erreur):'')+'</div><button class="mini" data-a="renvoi" data-id="'+e.id+'">Renvoyer</button><button class="mini" data-a="mailto" data-id="'+e.id+'">Courriel du téléphone</button><button class="mini" data-a="oublier" data-id="'+e.id+'">Retirer</button></div>').join('')+'</div>';
+  const L=ST.suivi.slice().sort((a,b)=>(a.fait?1:0)-(b.fait?1:0)||String(a.rappel||'9').localeCompare(b.rappel||'9'));
+  h+=L.map(x=>'<div class="card'+(x.fait?' done':'')+'"><div class="top"><b>'+esc(x.type)+'</b>'+(x.rappel?'<span class="pill" style="'+(!x.fait&&x.rappel<=today()?'background:#fde0de;color:#a32d2d':'')+'">Rappel '+esc(x.rappel)+'</span>':'')+'</div><div class="sub">'+esc(x.client)+' · '+esc(x.commande)+' · '+esc(x.jour)+'</div>'+(x.item?'<div class="sub">Item : '+esc(x.item)+'</div>':'')+'<div style="white-space:pre-wrap">'+esc(x.note)+'</div><button class="mini" data-a="fait" data-id="'+x.id+'">'+(x.fait?'Rouvrir':'✔ Réglé')+'</button></div>').join('');
+  return h||'<div class="empty">Aucun suivi.</div>';
+}
+
+/* ---------- actions ---------- */
+function act(a,id){
+  const l=ST.liv.find(x=>x.id===id);
+  if(a==='photo')return $('#file').click();
+  if(a==='manuel')return fiche({},true);
+  if(a==='edit')return fiche(l,false);
+  if(a==='up'||a==='down'){const A=actives(),i=A.indexOf(l),o=A[i+(a==='up'?-1:1)];if(o){const x=ST.liv.indexOf(l),y=ST.liv.indexOf(o);ST.liv[x]=o;ST.liv[y]=l;save();draw()}return}
+  if(a==='suppr'){if(confirm('Retirer la livraison '+(l.client||'')+' ?')){l.photos.concat(l.sig||[]).forEach(p=>del(p.id||p));ST.liv=ST.liv.filter(x=>x!==l);save();draw()}return}
+  if(a==='choisir'){choisi=id;draw();return}
+  if(a==='versliv'){tab='livr';draw();return}
+  if(a==='arrive')return arriver(l);
+  if(a==='aviser')return aviser(l);
+  if(a==='livre')return livre(l);
+  if(a==='photos')return photos(l);
+  if(a.startsWith('situ'))return situation(l,SITU[+a.slice(4)][0]);
+  if(a==='depart'){if(!l.arr){alert('Touche « Arrivé » avant « Départ ».');return}
+    if(!l.sign&&!ST.suivi.some(x=>x.liv===l.id)){alert('Note d’abord « Livré » ou une situation.');return}
+    if(!confirm('Départ de chez '+l.client+' ?'))return;l.dep=Date.now();choisi=null;save();tab='route';draw();return envoyer(l)}
+  if(a==='envoyer')return envoyer(l);
+  if(a==='fait'){const x=ST.suivi.find(y=>y.id===id);x.fait=!x.fait;save();draw();return}
+  const e=ST.env.find(x=>x.id===id);
+  if(a==='renvoi')return expedier(e,true);
+  if(a==='mailto'){location.href='mailto:'+encodeURIComponent(e.to)+'?cc='+encodeURIComponent(ST.cfg.moi)+'&subject='+encodeURIComponent(e.sujet)+'&body='+encodeURIComponent(e.corps);return}
+  if(a==='oublier'&&confirm('Retirer cet envoi sans l’envoyer ?')){ST.env=ST.env.filter(x=>x!==e);save();draw()}
+}
+function fiche(l,nouveau,note){
+  const F=[['commande','Commande'],['date','Date du bon'],['noClient','No client'],['client','Client'],['adresse','Adresse du client'],['tel','Téléphone'],['nomLiv','Expédier à (nom)'],['livraison','Adresse de livraison (si différente)'],['comment','Conditions / commentaire']];
+  const s=sheet('<h3>'+(nouveau?'Nouvelle livraison':'Modifier')+'</h3>'+(note?'<div class="cond">'+esc(note)+'</div>':'')+F.map(f=>'<label>'+f[1]+(f[0]==='comment'?'<textarea id="f_'+f[0]+'">'+esc(l[f[0]])+'</textarea>':'<input id="f_'+f[0]+'" value="'+esc(l[f[0]])+'"'+(f[0]==='tel'?' inputmode="tel"':'')+'>')+'</label>').join('')+'<div class="err" id="er"></div><button class="big g" id="ok">Enregistrer</button><button class="big" id="cn">Annuler</button>');
+  q(s,'#cn').onclick=()=>s.remove();
+  q(s,'#ok').onclick=()=>{const v={};F.forEach(f=>v[f[0]]=q(s,'#f_'+f[0]).value.trim());
+    if(!v.client||!(v.livraison||v.adresse)){q(s,'#er').textContent='Il faut au moins le client et une adresse.';return}
+    if(nouveau&&v.commande&&ST.liv.some(x=>x.commande===v.commande&&!x.dep)&&!confirm('La commande '+v.commande+' est déjà dans la liste. Ajouter quand même ?'))return;
+    if(nouveau)ST.liv.push(Object.assign({id:uid(),photos:[]},v));else Object.assign(l,v);save();s.remove();draw()};
+}
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  const s=sheet('<h3>Lecture de l’entête</h3><div id="ms">Préparation…</div>');let R={},note='Vérifie chaque champ avant d’enregistrer.';
+  try{R=await lirePhoto(f,t=>q(s,'#ms').textContent=t);if(!R.client)note='Entête mal lue : reprends la photo ou complète à la main.';else if(!R.commande)note='⚠ No de commande mal lu : écris-le. Vérifie aussi les autres champs.'}
+  catch(er){note=(er&&er.message||'Lecture impossible')+' : saisis à la main.'}
+  s.remove();fiche(R,true,note)};
+function arriver(l){l.arr=Date.now();choisi=l.id;save();draw();
+  if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>{l.gps={lat:+p.coords.latitude.toFixed(5),lng:+p.coords.longitude.toFixed(5),precision:Math.round(p.coords.accuracy)};save();draw()},()=>{},{enableHighAccuracy:true,timeout:15000,maximumAge:30000})}
+function aviser(l){const s=sheet('<h3>Aviser le client</h3><label>J’arrive vers<input id="h" type="time"></label><div class="err" id="er"></div><button class="big g" id="ok">Préparer le texto</button><button class="big" id="cn">Annuler</button>');
+  q(s,'#cn').onclick=()=>s.remove();
+  q(s,'#ok').onclick=()=>{const h=q(s,'#h').value;if(!h){q(s,'#er').textContent='Choisis l’heure.';return}s.remove();
+    const t='Bonjour, ici Portes et Fenêtres Fusion. Nous arrivons vers '+h+' pour votre livraison (commande '+l.commande+').';
+    location.href='sms:'+l.tel.replace(/[^\d+]/g,'')+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(t)}}
+function zonePhotos(s,l,type){
+  const zone=q(s,'#th'),inp=q(s,'#fi');
+  const th=async()=>{let h='';for(const p of l.photos){const b=await get(p.id);if(b)h+='<img alt="'+esc(p.type)+'" src="'+URL.createObjectURL(b)+'">'}zone.innerHTML=h};
+  q(s,'#cam').onclick=()=>inp.click();
+  inp.onchange=async()=>{for(const f of inp.files){try{const id=uid();await put(id,await reduire(f,1400,.7));l.photos.push({id,type});save()}catch(e){alert(e.message)}}inp.value='';await th()};
+  th();
+}
+const BLOC_PH='<input id="fi" type="file" accept="image/*" capture="environment" multiple style="display:none"><button class="big b" id="cam">📷 Prendre une photo</button><div class="ph" id="th"></div>';
+function photos(l){const s=sheet('<h3>Photos — '+esc(l.client)+'</h3>'+BLOC_PH+'<button class="big g" id="ok">Fermer</button>');zonePhotos(s,l,'Photo');q(s,'#ok').onclick=()=>{s.remove();draw()}}
+function livre(l){
+  const s=sheet('<h3>Livré — '+esc(l.client)+'</h3>'+BLOC_PH+'<label>Signature du client</label><canvas id="sg" width="600" height="300"></canvas><button class="mini" id="ef">Effacer</button><label>Nom de la personne qui signe (obligatoire)<input id="nm" autocomplete="off"></label><div class="err" id="er"></div><button class="big g" id="ok">Enregistrer</button><button class="big" id="cn">Annuler</button>');
+  zonePhotos(s,l,'Livraison');
+  const c=q(s,'#sg'),x=c.getContext('2d');let dr=false,any=false;
+  const blanc=()=>{x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.lineWidth=3;x.lineCap='round';x.strokeStyle='#000';any=false};blanc();
+  const pt=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
+  c.onpointerdown=e=>{dr=true;x.beginPath();x.moveTo(...pt(e));c.setPointerCapture(e.pointerId);e.preventDefault()};
+  c.onpointermove=e=>{if(!dr)return;x.lineTo(...pt(e));x.stroke();any=true};c.onpointerup=c.onpointercancel=()=>dr=false;
+  q(s,'#ef').onclick=blanc;q(s,'#cn').onclick=()=>{s.remove();draw()};
+  q(s,'#ok').onclick=async()=>{const n=q(s,'#nm').value.trim();
+    if(!any){q(s,'#er').textContent='Fais signer le client. Sinon, utilise « Laissé sans signature ».';return}
+    if(!n){q(s,'#er').textContent='Écris le nom de la personne qui signe.';return}
+    const id=l.sig||uid();await put(id,await new Promise(ok=>c.toBlob(ok,'image/jpeg',.85)));l.sig=id;l.sign=n;l.signe=Date.now();save();s.remove();draw()};
+}
+function situation(l,type){
+  const s=sheet('<h3>'+esc(type)+'</h3><div class="sub">'+esc(l.client)+' · '+esc(l.commande)+'</div><label>No d’item<input id="it" inputmode="decimal"></label><label>Note<textarea id="nt"></textarea></label><label>Rappel (facultatif)<input id="rp" type="date"></label>'+BLOC_PH+'<label><input type="checkbox" id="ev"'+(type==='Note ou rappel'?'':' checked')+'>Envoyer à l’Expédition maintenant</label><div class="err" id="er"></div><button class="big g" id="ok">Enregistrer</button><button class="big" id="cn">Annuler</button>');
+  zonePhotos(s,l,type);
+  q(s,'#cn').onclick=()=>{s.remove();draw()};
+  q(s,'#ok').onclick=()=>{const note=q(s,'#nt').value.trim(),item=q(s,'#it').value.trim(),rappel=q(s,'#rp').value;
+    if(!note&&!item&&!l.photos.some(p=>p.type===type)&&type!=='Client absent'){q(s,'#er').textContent='Ajoute une note, un item ou une photo.';return}
+    const x={id:uid(),liv:l.id,type,note,item,rappel,client:l.client,commande:l.commande,jour:today(),fait:false};
+    const ev=q(s,'#ev').checked;ST.suivi.push(x);save();s.remove();draw();if(ev)envoyer(l,x)};
+}
+
+/* ---------- envoi ---------- */
+function composer(l,x){
+  const S=ST.suivi.filter(y=>y.liv===l.id);
+  const sujet=(x?x.type:(l.sign?'Livré':'Suivi livraison'))+' – commande '+(l.commande||'?')+' – '+l.client;
+  const c=['Commande : '+l.commande,'Client : '+l.client+(l.noClient?' ('+l.noClient+')':''),'Livraison : '+adrLiv(l),l.tel?'Téléphone : '+l.tel:'',
+    l.arr?'Arrivée : '+heure(l.arr):'',l.dep?'Départ : '+heure(l.dep):'',duree(l)?'Temps de déchargement : '+duree(l):'',
+    l.gps?'Position : https://www.google.com/maps?q='+l.gps.lat+','+l.gps.lng:'',l.sign?'Signé par : '+l.sign:(x?'':'Aucune signature')];
+  (x?[x]:S).forEach(y=>c.push('',y.type.toUpperCase()+(y.item?' – item '+y.item:''),y.note,y.rappel?'Rappel : '+y.rappel:''));
+  if(ST.cfg.nom)c.push('','Livreur : '+ST.cfg.nom);
+  const ph=l.photos.filter(p=>!x||p.type===x.type).map(p=>p.id);
+  return {sujet,corps:c.filter((v,i)=>v!==''||c[i-1]!=='').join('\n'),photos:ph,sig:x?'':(l.sig||''),commande:l.commande,liv:l.id,fin:!x&&!!l.dep};
+}
+function envoyer(l,x){
+  const m=composer(l,x);
+  const s=sheet('<h3>Envoyer à l’Expédition</h3><label>Destinataire<input id="to" type="email" value="'+esc(ST.cfg.exp)+'"></label><div class="sub" style="margin-top:8px"><b>'+esc(m.sujet)+'</b><br>'+m.photos.length+' photo(s)'+(m.sig?' + signature':'')+'</div><div class="cond">'+esc(m.corps)+'</div><div class="err" id="er"></div><button class="big g" id="ok">Envoyer</button><button class="big" id="cn">Plus tard</button>');
+  const file=()=>{const e=Object.assign({id:uid(),to:q(s,'#to').value.trim()||ST.cfg.exp},m);ST.env.push(e);save();return e};
+  q(s,'#cn').onclick=()=>{file();s.remove();draw()};
+  q(s,'#ok').onclick=()=>{if(!/^\S+@\S+\.\S+$/.test(q(s,'#to').value.trim())){q(s,'#er').textContent='Adresse courriel invalide.';return}const e=file();s.remove();draw();expedier(e)};
+}
+const b64=b=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=ko;r.readAsDataURL(b)});
+const enCours=new Set();
+async function expedier(e,bruyant){
+  if(!e||enCours.has(e.id))return;const C=ST.cfg;
+  if(!C.url||!C.secret){e.erreur='Envoi automatique pas configuré (⚙)';save();draw();if(bruyant)alert(e.erreur);return}
+  enCours.add(e.id);
+  try{
+    const att=[];let i=0;
+    for(const id of e.photos){const b=await get(id);if(b)att.push({name:'commande_'+e.commande+'_photo_'+(++i)+'.jpg',type:'image/jpeg',b64:await b64(b)})}
+    if(e.sig){const b=await get(e.sig);if(b)att.push({name:'commande_'+e.commande+'_signature.jpg',type:'image/jpeg',b64:await b64(b)})}
+    const r=await fetch(C.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({secret:C.secret,action:'mail',to:e.to,cc:C.moi,replyTo:C.moi,subject:e.sujet,body:e.corps,attachments:att})});
+    const j=await r.json();if(!j.ok)throw new Error(j.error||'Refusé par le script');
+    ST.env=ST.env.filter(x=>x.id!==e.id);
+    const lv=e.fin&&ST.liv.find(x=>x.id===e.liv);if(lv)lv.transmis=today();
+    save();nouveauJour();draw();toast('Envoyé à '+e.to);
+  }catch(er){e.erreur=navigator.onLine===false?'Pas de réseau':String(er.message||er);save();draw();toast('Non envoyé : gardé dans Suivis')}
+  finally{enCours.delete(e.id)}
+}
+function toast(t){const d=document.createElement('div');d.setAttribute('role','status');d.textContent=t;d.style.cssText='position:fixed;left:10px;right:10px;bottom:12px;background:#1b2430;color:#fff;padding:12px;border-radius:10px;text-align:center;z-index:30';document.body.append(d);setTimeout(()=>d.remove(),3500)}
+$('#set').onclick=()=>{const C=ST.cfg;
+  const F=[['nom','Nom du livreur','text'],['exp','Courriel de l’Expédition','email'],['moi','Copie et réponse à','email'],['url','Adresse du script Google (…/exec)','url'],['secret','Mot secret du script','password']];
+  const s=sheet('<h3>Paramètres</h3>'+F.map(f=>'<label>'+f[1]+'<input id="c_'+f[0]+'" type="'+f[2]+'" value="'+esc(C[f[0]])+'" autocomplete="off"></label>').join('')+'<div class="sub" style="margin-top:8px">La position GPS est notée quand tu touches « Arrivé », et jointe au courriel.</div><button class="big g" id="ok">Enregistrer</button><button class="big a" id="vd">Effacer les livraisons terminées</button><button class="big" id="cn">Fermer</button>');
+  q(s,'#cn').onclick=()=>s.remove();
+  q(s,'#ok').onclick=()=>{F.forEach(f=>C[f[0]]=q(s,'#c_'+f[0]).value.trim());save();s.remove();draw()};
+  q(s,'#vd').onclick=()=>{if(!confirm('Effacer les livraisons terminées et leurs photos ?'))return;const attente=new Set(ST.env.flatMap(e=>e.photos.concat(e.sig)));
+    ST.liv.filter(l=>l.dep).forEach(l=>l.photos.map(p=>p.id).concat(l.sig||[]).filter(i=>!attente.has(i)).forEach(del));ST.liv=ST.liv.filter(l=>!l.dep);save();s.remove();draw()}};
+window.addEventListener('online',()=>ST.env.slice().forEach(e=>expedier(e)));
+nouveauJour();draw();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){nouveauJour();if(!document.querySelector('.sheet'))draw()}});
+</script></body></html>
