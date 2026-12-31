@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>Livraison Fusion</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<meta name="apple-mobile-web-app-title" content="Livraison">
+<meta name="theme-color" content="#1a56a6">
 <style>
 *{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#eef2f8;color:#1b2430}
 header{background:#1a56a6;color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
@@ -40,10 +45,12 @@ canvas{width:100%;height:170px;border:1px dashed #889;border-radius:8px;touch-ac
 <input id="file" type="file" accept="image/*" style="display:none">
 <script>
 'use strict';
-const VERSION='261226-02';
+const VERSION='261230-01';
+const URL_SCRIPT='https://script.google.com/macros/s/AKfycbwMp0iac9N7naAO3EojRqRqX9UQLhImFHQtbbFkVdgbgAojGZbwNOkF7B5aDfZQpNPTGw/exec';
 const KEY='livfusion';
-let ST={liv:[],suivi:[],env:[],cfg:{nom:'',exp:'A.plourde@pffusion.com',moi:'c.gosselin@pffusion.com',url:'',secret:''}};
+let ST={liv:[],suivi:[],env:[],cfg:{nom:'',exp:'A.plourde@pffusion.com',moi:'',url:URL_SCRIPT,secret:''}};
 try{const o=JSON.parse(localStorage.getItem(KEY)||'{}');ST=Object.assign(ST,o,{cfg:Object.assign(ST.cfg,o.cfg||{})})}catch(e){}
+if(!ST.cfg.url)ST.cfg.url=URL_SCRIPT;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(ST))}catch(e){alert('Mémoire du téléphone pleine : vide les livraisons terminées (⚙).')}};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -71,10 +78,18 @@ async function preparer(file,w,filtre){const im=await image(file),r=w/im.width,c
   c.width=w;c.height=Math.round(Math.min(im.height*r,w));const x=c.getContext('2d');x.filter=filtre;x.drawImage(im,0,0,w,im.height*r);return c}
 /* le flou léger enlève la trame des photos d'écran */
 const PASSES=[[2000,'grayscale(1) blur(1.2px) contrast(1.4)','3'],[1600,'grayscale(1) blur(1.2px) contrast(1.4)','4'],[1200,'none','11']];
-const codePostal=s=>s.replace(/\b([A-Za-z])\s?([0-9OoIlJeB])\s?([A-Za-z0-9])[ -]{0,2}([0-9OoIlJeBS])\s?([A-Za-z0-9])\s?([0-9OoIlJeBS])\b/g,(m,a,b,c,d,e,f)=>{
+const codePostal=s=>s.replace(/\b([A-Za-z][0-9Oo])([A-Za-z])\2(?=[ -]{0,2}[0-9OoIlS])/gi,'$1$2').replace(/\b([A-Za-z])\s?([0-9OoIlJeB])\s?([A-Za-z0-9])[ -]{0,2}([0-9OoIlJeBS])\s?([A-Za-z0-9])\s?([0-9OoIlJeBS])\b/g,(m,a,b,c,d,e,f)=>{
   const n=v=>v.replace(/[Oo]/,'0').replace(/[IlJ]/,'1').replace(/[eB]/,'8').replace('S','5'),l=v=>v.replace('0','O').replace('1','J').replace('8','B');
   return (a+n(b)+l(c)+' '+n(d)+l(e)+n(f)).toUpperCase()});
 const CP=/[A-Z]\d[A-Z] \d[A-Z]\d/;
+const norm2=v=>String(v||'').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g,'');
+function douteux(k,v){const bizarre=/[^0-9A-Za-zÀ-ÿ ,.'’#°()&\/-]/;
+  if(k==='commande')return !/^\d{6}$/.test(v);
+  if(k==='tel')return !!v&&v.replace(/\D/g,'').length!==10;
+  if(k==='client')return !v||bizarre.test(v);
+  if(k==='nomLiv')return !!v&&(bizarre.test(v)||v.length<4);
+  if(k==='adresse'||k==='livraison')return !!v&&(!CP.test(v)||!/^\d/.test(v)||bizarre.test(v)||v.split(', ').length<2);
+  return false}
 /* garde le meilleur de chaque champ entre les lectures */
 function fusionner(L){
   const R={};for(const k of Object.keys(L[0])){const v=L.map(x=>x[k]).filter(Boolean);
@@ -105,7 +120,8 @@ function analyser(lignes){
   if(tel){const n=tel[0].replace(/\D/g,'');R.tel=n.slice(0,3)+'-'+n.slice(3,6)+'-'+n.slice(6)}
   const gg=g.filter(s=>!(tel&&s.includes(tel[0])));
   R.client=(gg[0]||'').replace(/\s+\)/g,')');R.adresse=codePostal(gg.slice(1,4).join(', '));
-  const sansNom=/^\d/.test(d[0]||'');R.nomLiv=sansNom?'':d[0]||'';R.livraison=codePostal(d.slice(sansNom?0:1,sansNom?3:4).join(', '));
+  const d0=d[0]||'',pasNom=d0&&(d0.length<4||CP.test(codePostal(d0))||/\b(QC|Qu[ée]bec\)|Canada)\s*$/i.test(d0)||(d0.length>4&&norm2(R.adresse).includes(norm2(d0))));
+  const sansNom=/^\d/.test(d0)||pasNom;R.nomLiv=sansNom?'':d[0]||'';R.livraison=codePostal(d.slice(sansNom?0:1,sansNom?3:4).join(', '));
   const cm=lignes[fin]&&txt(lignes[fin]).match(/Commentaire\s*:?\s*(.*)/i);if(cm)R.comment=cm[1];
   return R;
 }
@@ -223,13 +239,15 @@ function act(a,id){
   if(a==='fait'){const x=ST.suivi.find(y=>y.id===id);x.fait=!x.fait;save();draw();return}
   const e=ST.env.find(x=>x.id===id);
   if(a==='renvoi')return expedier(e,true);
-  if(a==='mailto'){location.href='mailto:'+encodeURIComponent(e.to)+'?cc='+encodeURIComponent(ST.cfg.moi)+'&subject='+encodeURIComponent(e.sujet)+'&body='+encodeURIComponent(e.corps);return}
+  if(a==='mailto'){if((e.photos.length||e.sig)&&!confirm('ATTENTION : le courriel du téléphone envoie le texte SANS les photos et SANS la signature.\n\nPour les joindre, utilise « Renvoyer ».\n\nContinuer sans les photos ?'))return;location.href='mailto:'+encodeURIComponent(e.to)+'?'+(ST.cfg.moi?'cc='+encodeURIComponent(ST.cfg.moi)+'&':'')+'subject='+encodeURIComponent(e.sujet)+'&body='+encodeURIComponent(e.corps);return}
   if(a==='oublier'&&confirm('Retirer cet envoi sans l’envoyer ?')){ST.env=ST.env.filter(x=>x!==e);save();draw()}
 }
 function fiche(l,nouveau,note){
   const F=[['commande','Commande'],['date','Date du bon'],['noClient','No client'],['client','Client'],['adresse','Adresse du client'],['tel','Téléphone'],['nomLiv','Expédier à (nom)'],['livraison','Adresse de livraison (si différente)'],['comment','Conditions / commentaire']];
   const s=sheet('<h3>'+(nouveau?'Nouvelle livraison':'Modifier')+'</h3>'+(note?'<div class="cond">'+esc(note)+'</div>':'')+F.map(f=>'<label>'+f[1]+(f[0]==='comment'?'<textarea id="f_'+f[0]+'">'+esc(l[f[0]])+'</textarea>':'<input id="f_'+f[0]+'" value="'+esc(l[f[0]])+'"'+(f[0]==='tel'?' inputmode="tel"':'')+'>')+'</label>').join('')+'<div class="err" id="er"></div><button class="big g" id="ok">Enregistrer</button><button class="big" id="cn">Annuler</button>');
   q(s,'#cn').onclick=()=>s.remove();
+  let nj=0;F.forEach(f=>{if(douteux(f[0],String(l[f[0]]||''))){const i=q(s,'#f_'+f[0]);nj++;i.style.background='#fff3a3';i.style.borderColor='#d4a300';i.addEventListener('input',()=>{i.style.background='';i.style.borderColor=''})}});
+  if(nj)q(s,'h3').insertAdjacentHTML('afterend','<div class="cond" style="background:#fff3a3">'+nj+' champ(s) en jaune : à vérifier.</div>');
   q(s,'#ok').onclick=()=>{const v={};F.forEach(f=>v[f[0]]=q(s,'#f_'+f[0]).value.trim());
     if(!v.client||!(v.livraison||v.adresse)){q(s,'#er').textContent='Il faut au moins le client et une adresse.';return}
     if(nouveau&&v.commande&&ST.liv.some(x=>x.commande===v.commande&&!x.dep)&&!confirm('La commande '+v.commande+' est déjà dans la liste. Ajouter quand même ?'))return;
@@ -319,13 +337,18 @@ async function expedier(e,bruyant){
 }
 function toast(t){const d=document.createElement('div');d.setAttribute('role','status');d.textContent=t;d.style.cssText='position:fixed;left:10px;right:10px;bottom:12px;background:#1b2430;color:#fff;padding:12px;border-radius:10px;text-align:center;z-index:30';document.body.append(d);setTimeout(()=>d.remove(),3500)}
 $('#set').onclick=()=>{const C=ST.cfg;
-  const F=[['nom','Nom du livreur','text'],['exp','Courriel de l’Expédition','email'],['moi','Copie et réponse à','email'],['url','Adresse du script Google (…/exec)','url'],['secret','Mot secret du script','password']];
+  const F=[['nom','Nom du livreur','text'],['exp','Courriel de l’Expédition','email'],['moi','Copie et réponse à (facultatif)','email'],['url','Adresse du script Google (…/exec)','url'],['secret','Mot secret du script','password']];
   const s=sheet('<h3>Paramètres</h3>'+F.map(f=>'<label>'+f[1]+'<input id="c_'+f[0]+'" type="'+f[2]+'" value="'+esc(C[f[0]])+'" autocomplete="off"></label>').join('')+'<div class="sub" style="margin-top:8px">La position GPS est notée quand tu touches « Arrivé », et jointe au courriel.</div><button class="big g" id="ok">Enregistrer</button><button class="big a" id="vd">Effacer les livraisons terminées</button><button class="big" id="cn">Fermer</button>');
   q(s,'#cn').onclick=()=>s.remove();
   q(s,'#ok').onclick=()=>{F.forEach(f=>C[f[0]]=q(s,'#c_'+f[0]).value.trim());save();s.remove();draw()};
   q(s,'#vd').onclick=()=>{if(!confirm('Effacer les livraisons terminées et leurs photos ?'))return;const attente=new Set(ST.env.flatMap(e=>e.photos.concat(e.sig)));
     ST.liv.filter(l=>l.dep).forEach(l=>l.photos.map(p=>p.id).concat(l.sig||[]).filter(i=>!attente.has(i)).forEach(del));ST.liv=ST.liv.filter(l=>!l.dep);save();s.remove();draw()}};
+function premierLancement(){if(ST.cfg.nom&&ST.cfg.secret)return;
+  const s=sheet('<h3>Bienvenue</h3><label>Ton nom<input id="p_nom" autocomplete="name" value="'+esc(ST.cfg.nom)+'"></label><label>Mot de passe (donné par le bureau)<input id="p_sec" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="p_voir" style="width:auto"> Afficher le mot de passe</label><div class="sub">Il reste sur ce téléphone. La position GPS est notée quand tu touches « Arrivé », et jointe au courriel.</div><div class="err" id="er"></div><button class="big g" id="ok">Commencer</button><button class="big" id="cn">Plus tard</button>');
+  q(s,'#p_voir').onchange=e=>q(s,'#p_sec').type=e.target.checked?'text':'password';
+  q(s,'#cn').onclick=()=>s.remove();
+  q(s,'#ok').onclick=()=>{const n=q(s,'#p_nom').value.trim(),m=q(s,'#p_sec').value.trim();if(!n||!(m||ST.cfg.secret)){q(s,'#er').textContent='Écris ton nom et le mot de passe.';return}ST.cfg.nom=n;if(m)ST.cfg.secret=m;save();s.remove();draw();ST.env.slice().forEach(e=>expedier(e))}}
 window.addEventListener('online',()=>ST.env.slice().forEach(e=>expedier(e)));
-nouveauJour();draw();
+nouveauJour();draw();premierLancement();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){nouveauJour();if(!document.querySelector('.sheet'))draw()}});
 </script></body></html>
